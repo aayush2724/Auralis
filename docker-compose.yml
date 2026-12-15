@@ -1,69 +1,68 @@
-version: "3.9"
-
 services:
-  # ─── PostgreSQL ───────────────────────────────────────────────
   postgres:
-    image: postgres:15-alpine
-    container_name: auralis_postgres
+    image: postgres:16
     environment:
-      POSTGRES_DB: auralis
-      POSTGRES_USER: auralis
-      POSTGRES_PASSWORD: changeme
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in the untracked .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the untracked .env}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in the untracked .env}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - auralis_pg:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U auralis"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  # ─── Redis ────────────────────────────────────────────────────
   redis:
-    image: redis:7-alpine
-    container_name: auralis_redis
+    image: redis:7
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in the untracked .env}
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in the untracked .env}"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
-      - redis_data:/data
+      - auralis_redis:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" ping"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  # ─── Auralis API ──────────────────────────────────────────────
   api:
-    build: .
-    container_name: auralis_api
+    build:
+      context: .
+      dockerfile: Dockerfile
     env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in the untracked .env}
+      REDIS_URL: ${REDIS_URL:?Set authenticated REDIS_URL in the untracked .env}
+      ALLOW_SCHEMA_INIT: "false"
+      SEED_ADMIN_ON_STARTUP: "false"
+      ALLOW_KB_INGESTION: "false"
+      RAG_ENABLED: "false"
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8001:8000"
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-    volumes:
-      - ./data:/app/data
-      - ./vectorstore:/app/vectorstore
-    command: uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
+    restart: on-failure
 
-  # ─── Streamlit Dashboard ──────────────────────────────────────
-  dashboard:
-    build: .
-    container_name: auralis_dashboard
-    env_file: .env
+  client:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        VITE_API_URL: http://localhost:8001
     ports:
-      - "8501:8501"
+      - "127.0.0.1:4000:3000"
     depends_on:
       - api
-    volumes:
-      - ./data:/app/data
-      - ./vectorstore:/app/vectorstore
-    command: streamlit run src/dashboard/app.py --server.port 8501 --server.address 0.0.0.0
+    restart: on-failure
 
 volumes:
-  postgres_data:
-  redis_data:
+  auralis_pg:
+  auralis_redis:
